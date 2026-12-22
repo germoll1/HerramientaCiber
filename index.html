@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CyberSecurity Core Dashboard</title>
+    <!-- CAMBIO: estilos y gráfico locales; el panel funciona sin CDN ni conexión a Internet. -->
+    <style>
+        :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #020617; color: #e2e8f0; }
+        * { box-sizing: border-box; }
+        body { margin: 0; }
+        header { padding: 24px; border-bottom: 1px solid #1e293b; background: #0f172a; }
+        h1 { font-size: 22px; color: #34d399; margin: 0; letter-spacing: 1px; }
+        h2 { margin: 0 0 12px; font-size: 18px; }
+        p { line-height: 1.6; }
+        main { max-width: 1200px; padding: 24px; margin: auto; display: grid; gap: 20px; }
+        /* CAMBIO: las tablas se desplazan dentro de su contenedor sin ensanchar la página móvil. */
+        main > *, .metrics > * { min-width: 0; }
+        section, .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 22px; }
+        .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+        label { display: grid; gap: 6px; font-size: 13px; color: #cbd5e1; flex: 1; min-width: 180px; }
+        input, select, button { font: inherit; border-radius: 7px; padding: 11px 14px; }
+        input, select { background: #020617; border: 1px solid #334155; color: #e2e8f0; width: 100%; }
+        button { background: #047857; border: 1px solid transparent; color: white; cursor: pointer; }
+        button.secondary { background: #334155; } button.danger { background: #9f1239; }
+        button:disabled { opacity: .45; cursor: not-allowed; }
+        button:hover:not(:disabled) { filter: brightness(1.2); }
+        :focus-visible { outline: 2px solid #38bdf8; outline-offset: 3px; }
+        .muted { color: #94a3b8; font-size: 13px; } .status { color: #6ee7b7; }
+        .metrics { display: grid; grid-template-columns: 1fr 2fr; gap: 20px; }
+        #txtTotalAlertas { display: block; font-size: 40px; margin: 10px 0; }
+        .chart-row { display: grid; grid-template-columns: 72px 1fr 60px; align-items: center; gap: 12px; margin: 14px 0; font-size: 13px; }
+        .track { height: 16px; border-radius: 5px; background: #1e293b; overflow: hidden; }
+        .bar { height: 100%; min-width: 0; transition: width .2s; background: #38bdf8; }
+        /* CAMBIO: limita la altura del historial y conserva anchos legibles en pantallas pequeñas. */
+        .table-wrap { overflow: auto; max-height: 520px; } table { width: 100%; min-width: 540px; border-collapse: collapse; font-size: 13px; }
+        #alertsTable { min-width: 1000px; } #alertsTable th:first-child { min-width: 150px; }
+        #alertsTable th:nth-child(3) { min-width: 180px; } #alertsTable th:nth-child(4), #alertsTable th:nth-child(5) { min-width: 130px; }
+        th, td { text-align: left; padding: 12px; border-bottom: 1px solid #1e293b; vertical-align: top; }
+        th { color: #94a3b8; position: sticky; top: 0; background: #0f172a; } td { overflow-wrap: anywhere; } td:last-child { min-width: 240px; }
+        .badge { display: inline-block; padding: 3px 7px; border-radius: 5px; background: #1e293b; }
+        .critical { color: #fb7185; } .high { color: #fb923c; } .medium { color: #facc15; } .low { color: #38bdf8; }
+        .pagination { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 16px; }
+        #mensaje { padding: 14px 18px; background: #172554; border-radius: 8px; overflow-wrap: anywhere; }
+        #mensaje:empty { display: none; } #mensaje.error { background: #4c0519; color: #fecdd3; }
+        #resultadoEscaneo { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; font-size: 13px; }
+        @media (max-width: 700px) { .metrics { grid-template-columns: 1fr; } main { padding: 12px; } section { padding: 16px; } }
+    </style>
+</head>
+<body>
+    <header><h1>🛡 CYBERSEC_CORE</h1><p class="muted">Monitoreo pasivo y escaneo activo de tu red</p></header>
+    <main>
+        <!-- CAMBIO: errores y confirmaciones accesibles, sin ventanas alert que interrumpan el uso. -->
+        <div id="mensaje" role="status" aria-live="polite"></div>
+        <section aria-labelledby="snifferHeading">
+            <h2 id="snifferHeading">Sniffer de red</h2>
+            <div class="controls">
+                <label>Interfaz (opcional)<input id="interfaceInput" maxlength="256" placeholder="Predeterminada del sistema"></label>
+                <label>Filtro BPF<input id="filterInput" maxlength="256" value="ip or ip6"></label>
+                <button id="btnStart" type="button" onclick="controlSniffer('start')">Iniciar sniffer</button>
+                <button id="btnStop" type="button" class="danger" onclick="controlSniffer('stop')">Detener sniffer</button>
+            </div>
+            <p id="txtSniffer" class="status" aria-live="polite">Consultando captura…</p>
+            <p class="muted">La interfaz vacía usa la predeterminada. La captura incluye IPv4 e IPv6 y no guarda el contenido de los paquetes.</p>
+            <!-- CAMBIO: tráfico visible aunque no genere alertas; detener permite analizar la última captura. -->
+            <h2>Paquetes capturados</h2>
+            <p id="txtPaquetes" aria-live="polite">Consultando paquetes…</p>
+            <label>Filtrar tráfico visible<input id="packetSearch" placeholder="IP, protocolo o puerto" oninput="renderPaquetes()"></label>
+            <p class="muted">Últimos 500 paquetes IP. Se conservan al detener y se reinician al iniciar otra captura. El filtro de esta tabla no modifica la captura.</p>
+            <div class="table-wrap"><table><thead><tr><th>Hora</th><th>Origen</th><th>Destino</th><th>Protocolo</th><th>Puerto origen</th><th>Puerto destino</th><th>Bytes</th></tr></thead><tbody id="tablaPaquetes"></tbody></table></div>
+        </section>
+        <section aria-labelledby="scanHeading">
+            <h2 id="scanHeading">Escáner activo · Nmap</h2>
+            <div class="controls">
+                <label>IP o subred<input id="targetInput" maxlength="64" placeholder="Ej.: 127.0.0.1 o 192.168.1.0/24"></label>
+                <label>Perfil<select id="speedInput"><option value="fast">Rápido · 100 puertos TCP frecuentes</option><option value="intense">Servicios · rango ampliado TCP</option></select></label>
+                <button id="btnScan" type="button" onclick="lanzarEscaneo()">Escanear</button>
+            </div>
+            <p id="redesPermitidas" class="muted">Hasta 256 direcciones por trabajo. Solo destinos de las redes configuradas.</p>
+            <!-- CAMBIO: diferencia entre aceptación, ejecución, finalización y error de cada trabajo. -->
+            <div class="table-wrap"><table><thead><tr><th>Destino</th><th>Perfil</th><th>Estado</th><th>Resultado</th></tr></thead><tbody id="tablaEscaneos"></tbody></table></div>
+            <pre id="resultadoEscaneo" aria-live="polite"></pre>
+        </section>
+        <div class="metrics">
+            <section aria-labelledby="metricsHeading">
+                <h2 id="metricsHeading">Alertas guardadas</h2><strong id="txtTotalAlertas">0</strong>
+                <p id="txtEstadoSistema" class="status" aria-live="polite">Conectando con la API…</p>
+                <p id="txtPersistencia" class="muted"></p>
+            </section>
+            <section aria-labelledby="chartHeading"><h2 id="chartHeading">Historial por severidad</h2><div id="chartSeveridad"></div></section>
+        </div>
+        <section aria-labelledby="alertsHeading">
+            <h2 id="alertsHeading">Registro de alertas</h2>
+            <p class="muted">Las alertas son indicios para revisar. Un historial vacío no confirma que la red sea segura.</p>
+            <div class="table-wrap"><table id="alertsTable"><thead><tr><th>Fecha</th><th>Severidad</th><th>Tipo</th><th>Origen</th><th>Destino</th><th>Detalles</th></tr></thead><tbody id="tablaAlertas"></tbody></table></div>
+            <div class="pagination">
+                <button id="btnPrevious" class="secondary" onclick="cambiarPagina(-1)">Anterior</button>
+                <span id="paginaActual" class="muted"></span>
+                <button id="btnNext" class="secondary" onclick="cambiarPagina(1)">Siguiente</button>
+                <button class="secondary" onclick="actualizarDashboard()">Actualizar datos</button>
+            </div>
+        </section>
+    </main>
+    <script>
+        // CAMBIO: API del mismo origen al servir desde Python; compatibilidad con Apache local.
+        const API_URL = location.port === '8000' ? location.origin : 'http://127.0.0.1:8000';
+        const PAGE_SIZE = 50;
+        const SEVERITIES = ['CRÍTICA', 'ALTA', 'MEDIA', 'BAJA'];
+        const COLORS = ['#fb7185', '#fb923c', '#facc15', '#38bdf8'];
+        const STATES = {pending: 'Pendiente', running: 'En ejecución', completed: 'Completado', failed: 'Falló', starting: 'Iniciando', stopping: 'Deteniendo', stopped: 'Detenido'};
+        let offset = 0;
+        let totalAlerts = 0;
+        let refreshing = false;
+        let controllingSniffer = false;
+        // CAMBIO: una orden invalida respuestas de estado anteriores que todavía estén en vuelo.
+        let snifferRevision = 0;
+        let refreshAgain = false;
+        let packetSnapshot = null;
+
+        /**
+         * CAMBIO: muestra mensajes usando texto literal para evitar interpretar HTML.
+         * @param {string} text - Explicación para el usuario.
+         * @param {boolean} error - Activa el estilo de error cuando corresponde.
+         * No lanza excepciones ni interrumpe el polling del panel.
+         */
+        function mostrarMensaje(text, error = false) {
+            const node = document.getElementById('mensaje');
+            node.textContent = text;
+            node.className = error ? 'error' : '';
+        }
+
+        /**
+         * CAMBIO: centraliza fetch, timeout y comprobación del código HTTP.
+         * @param {string} path - Ruta relativa de la API.
+         * @param {object} options - Método y cuerpo opcionales de la petición.
+         * @returns {Promise<object>} JSON exitoso; arroja Error ante fallas HTTP/red.
+         * La cabecera identifica peticiones del panel y habilita la protección de origen.
+         */
+        async function pedirAPI(path, options = {}) {
+            const controller = new AbortController();
+            // Callback de temporizador: cancela peticiones que superan quince segundos.
+            const timer = setTimeout(() => controller.abort(), 15000);
+            try {
+                const response = await fetch(API_URL + path, {...options, signal: controller.signal,
+                    headers: {'Content-Type': 'application/json', 'X-Cyber-Client': 'dashboard', ...(options.headers || {})}});
+                const data = await response.json();
+                if (!response.ok) {
+                    const detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data);
+                    throw new Error(detail || `Error HTTP ${response.status}`);
+                }
+                return data;
+            } catch (error) {
+                if (error.name === 'AbortError') throw new Error('La API tardó demasiado en responder.');
+                throw error;
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        /**
+         * Construye el gráfico local con cuatro barras y contadores legibles.
+         * No requiere Chart.js, canvas ni archivos externos. Debe llamarse una vez
+         * al cargar el documento; actualizarGrafico cambia sus valores luego.
+         */
+        function inicializarGrafico() {
+            const chart = document.getElementById('chartSeveridad');
+            chart.replaceChildren();
+            for (let index = 0; index < SEVERITIES.length; index++) {
+                const row = document.createElement('div'); row.className = 'chart-row';
+                const label = document.createElement('span'); label.textContent = SEVERITIES[index];
+                const track = document.createElement('div'); track.className = 'track'; track.setAttribute('aria-hidden', 'true');
+                const bar = document.createElement('div'); bar.className = 'bar'; bar.id = `bar-${index}`;
+                bar.style.backgroundColor = COLORS[index]; bar.style.width = '0%'; track.append(bar);
+                const count = document.createElement('span'); count.id = `count-${index}`; count.textContent = '0';
+                row.append(label, track, count); chart.append(row);
+            }
+        }
+
+        /**
+         * Actualiza barras y cifras con estadísticas de todo el historial.
+         * @param {object} counts - Mapa de severidad a cantidad calculado por SQLite.
+         * La escala usa la categoría mayor; evita dividir por cero si no hay alertas.
+         */
+        function actualizarGrafico(counts) {
+            const values = [];
+            for (const severity of SEVERITIES) values.push(Number(counts[severity] || 0));
+            const maximum = Math.max(1, ...values);
+            for (let index = 0; index < values.length; index++) {
+                document.getElementById(`bar-${index}`).style.width = `${values[index] / maximum * 100}%`;
+                document.getElementById(`count-${index}`).textContent = values[index];
+            }
+        }
+
+        /**
+         * Añade una celda de texto literal a una fila existente.
+         * @param {HTMLTableRowElement} row - Fila destino.
+         * @param {*} value - Valor presentado sin ejecutar etiquetas ni scripts.
+         * @returns {HTMLTableCellElement} Celda para aplicar estilos opcionales.
+         */
+        function celda(row, value) {
+            const cell = document.createElement('td'); cell.textContent = value ?? '—'; row.append(cell); return cell;
+        }
+
+        /**
+         * CAMBIO: dibuja una página de alertas de forma segura y actualiza sus controles.
+         * @param {object} data - Respuesta paginada de /alerts con total y conteos globales.
+         * Las fechas UTC se muestran en la zona horaria del navegador. No usa innerHTML.
+         */
+        function renderAlertas(data) {
+            totalAlerts = data.total_alertas;
+            document.getElementById('txtTotalAlertas').textContent = totalAlerts;
+            const tbody = document.getElementById('tablaAlertas'); tbody.replaceChildren();
+            for (const alert of data.alertas) {
+                const row = document.createElement('tr');
+                celda(row, alert.timestamp ? new Date(alert.timestamp).toLocaleString() : '—');
+                const severity = celda(row, alert.severidad);
+                severity.className = ({'CRÍTICA': 'critical', 'ALTA': 'high', 'MEDIA': 'medium', 'BAJA': 'low'})[alert.severidad] || '';
+                for (const key of ['id_tipo', 'origen', 'destino', 'detalles']) celda(row, alert[key]);
+                tbody.append(row);
+            }
+            if (!data.alertas.length) {
+                const row = document.createElement('tr'); celda(row, 'No hay alertas guardadas en esta página.').colSpan = 6; tbody.append(row);
+            }
+            actualizarGrafico(data.conteos);
+            document.getElementById('paginaActual').textContent = totalAlerts ? `${offset + 1}–${Math.min(offset + PAGE_SIZE, totalAlerts)} de ${totalAlerts}` : 'Sin registros';
+            document.getElementById('btnPrevious').disabled = offset === 0;
+            document.getElementById('btnNext').disabled = offset + PAGE_SIZE >= totalAlerts;
+        }
+
+        /**
+         * Presenta estados y errores de los trabajos aceptados por el servidor.
+         * @param {Array<object>} jobs - Resúmenes de /scans, del más nuevo al más viejo.
+         * El botón de resultado permite inspeccionar hosts/puertos sin descargar todos
+         * los resultados en cada actualización del panel.
+         */
+        function renderEscaneos(jobs) {
+            const tbody = document.getElementById('tablaEscaneos'); tbody.replaceChildren();
+            for (const job of jobs) {
+                const row = document.createElement('tr'); celda(row, job.target); celda(row, job.speed);
+                celda(row, STATES[job.status] || job.status);
+                const result = celda(row, job.error || '');
+                if (job.status === 'completed' || job.status === 'failed') {
+                    const button = document.createElement('button'); button.className = 'secondary'; button.textContent = 'Ver resultado';
+                    // Callback del botón: consulta exclusivamente el trabajo asociado a esta fila.
+                    button.addEventListener('click', () => verResultado(job.id)); result.append(button);
+                }
+                tbody.append(row);
+            }
+            if (!jobs.length) {
+                const row = document.createElement('tr'); celda(row, 'Todavía no se ejecutaron escaneos en esta sesión.').colSpan = 4; tbody.append(row);
+            }
+        }
+
+        /**
+         * Recupera y muestra un resultado completo en texto legible.
+         * @param {string} id - Identificador generado por el scanner.
+         * Distingue un fallo de un resultado vacío y muestra puertos, servicios y versiones.
+         */
+        async function verResultado(id) {
+            try {
+                const job = await pedirAPI(`/scan/${encodeURIComponent(id)}`);
+                const lines = [`Destino: ${job.target} · ${STATES[job.status] || job.status}`];
+                if (job.error) lines.push(`Error: ${job.error}`);
+                const hosts = job.result?.hosts_detectados || [];
+                if (!hosts.length && job.status === 'completed') lines.push('Nmap no informó hosts. Esto no confirma ausencia de equipos o riesgos.');
+                for (const host of hosts) {
+                    lines.push(`\n${host.ip} · ${host.hostname || 'Sin nombre'} · ${host.estado}`);
+                    if (!host.puertos_abiertos.length) lines.push('Sin puertos abiertos en el rango examinado.');
+                    for (const port of host.puertos_abiertos) lines.push(`  ${port.puerto}/${port.protocolo} · ${port.servicio} ${port.version || ''}`);
+                }
+                document.getElementById('resultadoEscaneo').textContent = lines.join('\n');
+            } catch (error) { mostrarMensaje(error.message, true); }
+        }
+
+        /**
+         * Refresca recursos independientes sin que un error oculte los demás resultados.
+         * Cada petición aplica su respuesta al llegar; allSettled espera su finalización.
+         * Una actualización solicitada durante otra se repite al terminar, para no
+         * perder la actualización posterior a iniciar o detener una captura.
+         */
+        async function actualizarDashboard() {
+            if (refreshing) { refreshAgain = true; return; }
+            refreshing = true;
+            const revision = snifferRevision;
+            try {
+                const results = await Promise.allSettled([
+                    pedirAPI(`/alerts?limit=${PAGE_SIZE}&offset=${offset}`).then(renderAlertas),
+                    pedirAPI('/status').then(function aplicarEstado(status) {
+                        // CAMBIO: no permitir que una respuesta previa sobrescriba una orden nueva.
+                        if (revision === snifferRevision && !controllingSniffer) renderEstadoSniffer(status.sniffer);
+                        const db = status.database;
+                        document.getElementById('txtPersistencia').textContent = `Cola: ${db.pending} · Guardadas: ${db.saved} · Rechazadas: ${db.dropped} · Fallidas: ${db.failed}${db.error ? ' · ' + db.error : ''}`;
+                        document.getElementById('redesPermitidas').textContent = `Máximo ${status.max_addresses} direcciones por trabajo. Redes permitidas: ${status.allowed_networks.join(', ')}`;
+                    }),
+                    pedirAPI('/scans').then(function aplicarEscaneos(data) {
+                        // Entrega únicamente los resúmenes recibidos al renderizador de escaneos.
+                        renderEscaneos(data.scans);
+                    }),
+                    pedirAPI('/sniffer/packets').then(function aplicarPaquetes(data) {
+                        // Conserva el snapshot para poder filtrar sin volver a consultar la API.
+                        if (revision !== snifferRevision || controllingSniffer) return;
+                        packetSnapshot = data; renderPaquetes();
+                    })
+                ]);
+                const failures = [];
+                const names = ['Alertas', 'Estado', 'Escaneos', 'Paquetes'];
+                for (let index = 0; index < results.length; index++) {
+                    if (results[index].status === 'rejected') failures.push(`${names[index]}: ${results[index].reason.message}`);
+                }
+                document.getElementById('txtEstadoSistema').textContent = failures.length ? failures.join(' · ') : 'API conectada';
+                if (revision === snifferRevision && !controllingSniffer) {
+                    if (results[1].status === 'rejected') document.getElementById('txtSniffer').textContent = 'Captura: no se pudo consultar el estado. Revisá la conexión con la API.';
+                    if (results[3].status === 'rejected') document.getElementById('txtPaquetes').textContent = 'No se pudo actualizar el tráfico. Las filas corresponden a la última consulta exitosa.';
+                }
+            } finally {
+                refreshing = false;
+                if (refreshAgain) { refreshAgain = false; await actualizarDashboard(); }
+            }
+        }
+
+        /**
+         * CAMBIO: refleja inmediatamente el estado confirmado del capturador.
+         * @param {object} capture - Respuesta de start/stop o estado consultado por polling.
+         * Actualiza texto y botones sin depender de consultas de alertas o escaneos.
+         */
+        function renderEstadoSniffer(capture) {
+            document.getElementById('txtSniffer').textContent = `Captura: ${STATES[capture.status] || capture.status}${capture.error ? ' · ' + capture.error : ''}`;
+            document.getElementById('btnStart').disabled = controllingSniffer || ['running', 'starting', 'stopping'].includes(capture.status);
+            document.getElementById('btnStop').disabled = controllingSniffer || capture.status === 'stopped';
+        }
+
+        /**
+         * CAMBIO: presenta paquetes y contadores sin exigir que se generen alertas.
+         * Usa el último snapshot y el filtro local de texto. Todos los valores se
+         * insertan con textContent; el límite del servidor evita crecimiento sin fin.
+         * Un historial vacío explica cómo revisar interfaz y filtro, sin simular datos.
+         */
+        function renderPaquetes() {
+            if (!packetSnapshot) return;
+            const tbody = document.getElementById('tablaPaquetes'); tbody.replaceChildren();
+            const query = document.getElementById('packetSearch').value.trim().toLowerCase();
+            let count = 0;
+            for (const packet of packetSnapshot.paquetes) {
+                const fields = [packet.origen, packet.destino, packet.protocolo, packet.puerto_origen, packet.puerto_destino];
+                if (query && !fields.join(' ').toLowerCase().includes(query)) continue;
+                const row = document.createElement('tr');
+                celda(row, new Date(packet.timestamp).toLocaleTimeString());
+                for (const value of fields) celda(row, value);
+                celda(row, packet.longitud); tbody.append(row); count++;
+            }
+            document.getElementById('txtPaquetes').textContent = `Paquetes capturados: ${packetSnapshot.total_paquetes} · Bytes: ${packetSnapshot.total_bytes} · Filas visibles: ${count} · Fuera del historial: ${packetSnapshot.descartados_historial}`;
+            if (!count) {
+                const row = document.createElement('tr');
+                celda(row, query ? 'No hay paquetes que coincidan con el filtro de la tabla.' : 'Todavía no hay paquetes IP. Iniciá la captura; si sigue vacío, comprobá la interfaz seleccionada y el filtro BPF.').colSpan = 7;
+                tbody.append(row);
+            }
+        }
+
+        /**
+         * Cambia la página del historial dentro de los límites conocidos.
+         * @param {number} direction - -1 para anterior, 1 para siguiente.
+         * Durante una actualización se ignora el cambio para no mezclar offset y filas.
+         */
+        async function cambiarPagina(direction) {
+            if (refreshing) return;
+            const next = offset + direction * PAGE_SIZE;
+            if (next < 0 || next >= totalAlerts) return;
+            offset = next; await actualizarDashboard();
+        }
+
+        /**
+         * Envía start/stop y presenta el estado devuelto por el capturador.
+         * @param {string} action - start o stop según el botón pulsado.
+         * Deshabilita ambos botones durante la orden; los errores HTTP se muestran
+         * como errores y nunca como una captura iniciada exitosamente.
+         */
+        async function controlSniffer(action) {
+            if (controllingSniffer) return;
+            controllingSniffer = true;
+            snifferRevision++;
+            document.getElementById('txtSniffer').textContent = action === 'start' ? 'Captura: iniciando…' : 'Captura: deteniendo…';
+            document.getElementById('btnStart').disabled = true;
+            document.getElementById('btnStop').disabled = true;
+            let confirmed = null;
+            try {
+                const body = action === 'start' ? JSON.stringify({interface: document.getElementById('interfaceInput').value.trim() || null,
+                    filter_bpf: document.getElementById('filterInput').value.trim()}) : undefined;
+                const result = await pedirAPI(`/sniffer/${action}`, {method: 'POST', body});
+                confirmed = result;
+                snifferRevision++;
+                controllingSniffer = false;
+                renderEstadoSniffer(result);
+                if (action === 'start') {
+                    packetSnapshot = {total_paquetes: 0, total_bytes: 0, descartados_historial: 0, paquetes: []};
+                    renderPaquetes();
+                }
+                mostrarMensaje(`Captura: ${STATES[result.status] || result.status}${result.error ? ' · ' + result.error : ''}`, Boolean(result.error));
+            } catch (error) {
+                document.getElementById('txtSniffer').textContent = `No se pudo ${action === 'start' ? 'iniciar' : 'detener'} la captura: ${error.message}`;
+                mostrarMensaje(error.message, true);
+            }
+            finally {
+                controllingSniffer = false;
+                if (confirmed) renderEstadoSniffer(confirmed);
+                else {
+                    document.getElementById('btnStart').disabled = false;
+                    document.getElementById('btnStop').disabled = false;
+                }
+                await actualizarDashboard();
+            }
+        }
+
+        /**
+         * Solicita un escaneo y muestra su identificador de seguimiento.
+         * Valida que el destino no esté vacío; el servidor valida formato, alcance,
+         * perfil y cupos. Aceptado significa pendiente, no escaneo exitosamente terminado.
+         */
+        async function lanzarEscaneo() {
+            const target = document.getElementById('targetInput').value.trim();
+            if (!target) { mostrarMensaje('Ingresá una IP o subred destino.', true); return; }
+            const button = document.getElementById('btnScan'); button.disabled = true;
+            try {
+                const job = await pedirAPI('/scan/run', {method: 'POST', body: JSON.stringify({target, speed: document.getElementById('speedInput').value})});
+                mostrarMensaje(`Escaneo aceptado para ${job.target}. Identificador: ${job.id}. Consultá su estado en la tabla.`);
+                await actualizarDashboard();
+            } catch (error) { mostrarMensaje(error.message, true); }
+            finally { button.disabled = false; }
+        }
+
+        /**
+         * Inicializa el gráfico y actualiza el panel cada dos segundos.
+         * No inicia capturas ni escaneos automáticamente. Si se abrió como archivo,
+         * indica la URL correcta para que funcionen las restricciones de origen.
+         */
+        function iniciarPanel() {
+            inicializarGrafico();
+            if (location.protocol === 'file:') mostrarMensaje('Abrí el panel en http://127.0.0.1:8000 después de ejecutar python main.py.', true);
+            actualizarDashboard();
+            // CAMBIO: consulta cada dos segundos para visualizar tráfico y transiciones de estado.
+            setInterval(actualizarDashboard, 2000);
+        }
+        window.addEventListener('DOMContentLoaded', iniciarPanel);
+    </script>
+</body>
+</html>

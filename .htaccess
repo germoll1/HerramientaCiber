@@ -1,0 +1,9 @@
+# CAMBIO: conserva el proyecto y SQLite en su carpeta actual, pero evita su descarga por Apache.
+# Solo index.html se publica. La API se sirve por Python en 127.0.0.1:8000.
+Options -Indexes
+<FilesMatch "(?i)^(?!index\.html$).+">
+    Require all denied
+</FilesMatch>
+# CAMBIO: impide servir archivos de subdirectorios como __pycache__ o un entorno virtual.
+RewriteEngine On
+RewriteRule / - [F,L]

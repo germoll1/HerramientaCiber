@@ -1,0 +1,7 @@
+# CAMBIO: versiones de ejecución verificadas para reproducir la instalación.
+# Python 3.10 o posterior; Nmap y Npcap se instalan aparte en Windows.
+fastapi==0.141.1
+uvicorn==0.53.0
+SQLAlchemy==2.0.54
+scapy==2.7.0
+python-nmap==0.7.1

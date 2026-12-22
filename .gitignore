@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.db
+*.db-*
+*.sqlite*
+.env
+.venv/
+venv/
+*.pcap
+*.pcapng
+*.log
+.pytest_cache/
